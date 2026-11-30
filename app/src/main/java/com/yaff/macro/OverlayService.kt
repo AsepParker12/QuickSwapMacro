@@ -11,7 +11,6 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.Color
 import android.graphics.PixelFormat
-import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -24,28 +23,28 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import rikka.shizuku.Shizuku
-import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.hypot
 
 class OverlayService : Service() {
 
     private lateinit var wm: WindowManager
     private val main = Handler(Looper.getMainLooper())
-    private val exec = Executors.newSingleThreadExecutor()
-    private val busy = AtomicBoolean(false)
 
-    @Volatile private var pressed = false
     @Volatile private var injector: IInjector? = null
 
     private var panel: View? = null
-    private var trigger: View? = null
     private var capture: View? = null
-    private var triggerOn = true
+    private var macroOn = true
 
     private val conn = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
             injector = if (binder != null && binder.pingBinder()) IInjector.Stub.asInterface(binder) else null
-            toast(if (injector != null) "Shizuku tersambung" else "Gagal sambung Shizuku")
+            if (injector != null) {
+                pushConfig()
+                toast("Shizuku tersambung")
+            } else {
+                toast("Gagal sambung Shizuku")
+            }
         }
 
         override fun onServiceDisconnected(name: ComponentName?) {
@@ -58,14 +57,14 @@ class OverlayService : Service() {
             .daemon(false)
             .processNameSuffix("injector")
             .debuggable(false)
-            .version(1)
+            .version(2)
     }
 
-    private val steps = listOf(
-        Triple("Tap posisi slot PISAU", "kx", "ky"),
-        Triple("Tap posisi slot SENJATA", "wx", "wy"),
-        Triple("Tap posisi tombol TEMBAK asli", "fx", "fy"),
-        Triple("Tap tempat menaruh tombol TRIGGER (jangan di atas 3 posisi tadi)", "tx", "ty")
+    private val labels = listOf(
+        "Tap posisi slot PISAU",
+        "Tap posisi slot SENJATA",
+        "Tap TENGAH tombol TEMBAK",
+        "Tap TEPI tombol TEMBAK (pinggir lingkarannya)"
     )
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -80,19 +79,21 @@ class OverlayService : Service() {
             toast("Shizuku belum siap")
         }
         showPanel()
-        showTrigger()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_NOT_STICKY
 
     override fun onDestroy() {
-        pressed = false
+        try {
+            injector?.setEnabled(false)
+        } catch (_: Throwable) {
+        }
         try {
             Shizuku.unbindUserService(userServiceArgs, conn, true)
         } catch (_: Throwable) {
         }
-        remove(panel); remove(trigger); remove(capture)
-        exec.shutdownNow()
+        remove(panel)
+        remove(capture)
         super.onDestroy()
     }
 
@@ -116,6 +117,8 @@ class OverlayService : Service() {
         w, h,
         WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+            WindowManager.LayoutParams.FLAG_SPLIT_TOUCH or
             WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
         PixelFormat.TRANSLUCENT
@@ -141,6 +144,25 @@ class OverlayService : Service() {
             startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         } else {
             startForeground(1, n)
+        }
+    }
+
+    private fun pushConfig() {
+        val inj = injector ?: return
+        val c = intArrayOf(
+            Prefs.get(this, "kx"), Prefs.get(this, "ky"),
+            Prefs.get(this, "wx"), Prefs.get(this, "wy"),
+            Prefs.get(this, "fx"), Prefs.get(this, "fy"),
+            Prefs.get(this, "frx"), Prefs.get(this, "fry"),
+            Prefs.get(this, "rad"),
+            Prefs.get(this, "d1"), Prefs.get(this, "d2"),
+            Prefs.get(this, "tap"), Prefs.get(this, "mode"), Prefs.get(this, "gap")
+        )
+        try {
+            inj.configure(c)
+            inj.setEnabled(macroOn)
+        } catch (e: Throwable) {
+            toast("Error: ${e.message}")
         }
     }
 
@@ -186,10 +208,13 @@ class OverlayService : Service() {
 
         row.addView(handle)
         row.addView(btn("ATUR") { startCapture(0) })
-        row.addView(btn("TRIGGER: ON") { self ->
-            triggerOn = !triggerOn
-            self.text = if (triggerOn) "TRIGGER: ON" else "TRIGGER: OFF"
-            if (triggerOn) showTrigger() else { remove(trigger); trigger = null }
+        row.addView(btn("MACRO: ON") { self ->
+            macroOn = !macroOn
+            self.text = if (macroOn) "MACRO: ON" else "MACRO: OFF"
+            try {
+                injector?.setEnabled(macroOn)
+            } catch (_: Throwable) {
+            }
         })
         row.addView(btn("X") { stopSelf() })
 
@@ -197,120 +222,29 @@ class OverlayService : Service() {
         panel = row
     }
 
-    // ---------- tombol trigger ----------
-
-    private fun showTrigger() {
-        remove(trigger)
-        trigger = null
-        if (!triggerOn) return
-
-        val size = dp(Prefs.get(this, "size").coerceIn(40, 300))
-        var cx = Prefs.get(this, "tx")
-        var cy = Prefs.get(this, "ty")
-        if (cx == 0 && cy == 0) {
-            cx = (resources.displayMetrics.widthPixels * 0.8f).toInt()
-            cy = (resources.displayMetrics.heightPixels * 0.6f).toInt()
-        }
-
-        val v = TextView(this).apply {
-            text = "SWAP"
-            gravity = Gravity.CENTER
-            setTextColor(Color.WHITE)
-            textSize = 12f
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(0x99E53935.toInt())
-                setStroke(dp(2), Color.WHITE)
-            }
-            setOnTouchListener { _, e ->
-                when (e.actionMasked) {
-                    MotionEvent.ACTION_DOWN -> {
-                        pressed = true
-                        startMacro()
-                    }
-                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> pressed = false
-                }
-                true
-            }
-        }
-        wm.addView(v, params(size, size, cx - size / 2, cy - size / 2))
-        trigger = v
-    }
-
-    // ---------- macro ----------
-
-    private fun startMacro() {
-        val inj = injector
-        if (inj == null) {
-            toast("Shizuku belum tersambung")
-            return
-        }
-        if (Prefs.get(this, "fx") == 0 || Prefs.get(this, "kx") == 0 || Prefs.get(this, "wx") == 0) {
-            toast("Atur posisi dulu (tombol ATUR)")
-            return
-        }
-        if (!busy.compareAndSet(false, true)) return
-
-        val kx = Prefs.get(this, "kx"); val ky = Prefs.get(this, "ky")
-        val wx = Prefs.get(this, "wx"); val wy = Prefs.get(this, "wy")
-        val fx = Prefs.get(this, "fx"); val fy = Prefs.get(this, "fy")
-        val d1 = Prefs.get(this, "d1").toLong()
-        val d2 = Prefs.get(this, "d2").toLong()
-        val tapMs = Prefs.get(this, "tap").coerceAtLeast(10)
-        val gap = Prefs.get(this, "gap").toLong().coerceAtLeast(10)
-        val mode = Prefs.get(this, "mode")
-
-        exec.execute {
-            try {
-                inj.tap(kx, ky, tapMs)
-                Thread.sleep(d1)
-                inj.tap(wx, wy, tapMs)
-                Thread.sleep(d2)
-                when (mode) {
-                    0 -> inj.tap(fx, fy, tapMs)
-                    1 -> {
-                        inj.down(fx, fy)
-                        try {
-                            while (pressed) Thread.sleep(10)
-                        } finally {
-                            inj.up(fx, fy)
-                        }
-                    }
-                    else -> while (pressed) {
-                        inj.tap(fx, fy, tapMs)
-                        Thread.sleep(gap)
-                    }
-                }
-            } catch (e: Exception) {
-                toast("Error: ${e.message}")
-            } finally {
-                busy.set(false)
-            }
-        }
-    }
-
     // ---------- atur posisi ----------
 
     private fun startCapture(i: Int) {
         remove(capture)
         capture = null
-        if (i >= steps.size) {
-            showTrigger()
+        if (i >= labels.size) {
+            pushConfig()
             toast("Posisi tersimpan")
             return
         }
-        val (label, kx, ky) = steps[i]
+        var handled = false
         val v = TextView(this).apply {
-            text = "(${i + 1}/${steps.size}) $label"
+            text = "(${i + 1}/${labels.size}) ${labels[i]}"
             gravity = Gravity.CENTER
             setTextColor(Color.WHITE)
             textSize = 20f
             setBackgroundColor(0x77000000)
             setOnTouchListener { _, e ->
-                if (e.actionMasked == MotionEvent.ACTION_DOWN) {
-                    Prefs.put(this@OverlayService, kx, e.rawX.toInt())
-                    Prefs.put(this@OverlayService, ky, e.rawY.toInt())
-                    main.post { startCapture(i + 1) }
+                if (e.actionMasked == MotionEvent.ACTION_DOWN && !handled) {
+                    handled = true
+                    val sx = e.rawX.toInt()
+                    val sy = e.rawY.toInt()
+                    main.postDelayed({ handleCapture(i, sx, sy) }, 80)
                 }
                 true
             }
@@ -320,5 +254,59 @@ class OverlayService : Service() {
             params(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT, 0, 0)
         )
         capture = v
+    }
+
+    private fun readRaw(): IntArray? {
+        val inj = injector ?: return null
+        return try {
+            val r = inj.lastRaw()
+            if (r[0] == 0 && r[1] == 0) null else r
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun handleCapture(i: Int, sx: Int, sy: Int) {
+        when (i) {
+            0 -> {
+                Prefs.put(this, "kx", sx)
+                Prefs.put(this, "ky", sy)
+            }
+            1 -> {
+                Prefs.put(this, "wx", sx)
+                Prefs.put(this, "wy", sy)
+            }
+            2 -> {
+                val raw = readRaw()
+                if (raw == null) {
+                    toast("Sentuhan tidak terbaca: ${statusOrEmpty()}")
+                    startCapture(i)
+                    return
+                }
+                Prefs.put(this, "fx", sx)
+                Prefs.put(this, "fy", sy)
+                Prefs.put(this, "frx", raw[0])
+                Prefs.put(this, "fry", raw[1])
+            }
+            3 -> {
+                val raw = readRaw()
+                if (raw == null) {
+                    toast("Sentuhan tidak terbaca: ${statusOrEmpty()}")
+                    startCapture(i)
+                    return
+                }
+                val dx = (raw[0] - Prefs.get(this, "frx")).toDouble()
+                val dy = (raw[1] - Prefs.get(this, "fry")).toDouble()
+                val rad = (hypot(dx, dy) * 1.15).toInt().coerceAtLeast(20)
+                Prefs.put(this, "rad", rad)
+            }
+        }
+        startCapture(i + 1)
+    }
+
+    private fun statusOrEmpty(): String = try {
+        injector?.status() ?: "belum tersambung"
+    } catch (_: Throwable) {
+        "error"
     }
 }

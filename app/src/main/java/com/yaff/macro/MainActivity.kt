@@ -65,8 +65,7 @@ class MainActivity : Activity() {
             "d1" to "Jeda setelah ganti pisau (ms)",
             "d2" to "Jeda setelah ganti senjata (ms)",
             "tap" to "Lama tiap tap (ms)",
-            "gap" to "Jeda auto-fire (ms)",
-            "size" to "Ukuran tombol trigger (dp)"
+            "gap" to "Jeda auto-fire (ms)"
         ).forEach { (k, l) ->
             col.addView(label(l))
             val e = EditText(this).apply {
@@ -77,9 +76,13 @@ class MainActivity : Activity() {
             col.addView(e)
         }
 
-        col.addView(label("Mode tembak"))
+        col.addView(label("Setelah swap"))
         modeGroup = RadioGroup(this)
-        listOf("Tap sekali", "Tahan selama ditekan", "Auto-fire (tap berulang)").forEachIndexed { i, t ->
+        listOf(
+            "Swap saja",
+            "Lanjut tahan tembak sampai jari diangkat",
+            "Auto-fire (tap berulang) sampai jari diangkat"
+        ).forEachIndexed { i, t ->
             modeGroup.addView(RadioButton(this).apply {
                 id = 100 + i
                 text = t
@@ -136,6 +139,8 @@ class MainActivity : Activity() {
             toast("Shizuku belum siap")
             return
         }
+        // restart service supaya config baru terbaca
+        stopService(Intent(this, OverlayService::class.java))
         startForegroundService(Intent(this, OverlayService::class.java))
         moveTaskToBack(true)
     }

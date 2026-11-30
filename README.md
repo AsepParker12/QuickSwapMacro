@@ -1,7 +1,7 @@
 # QuickSwap Macro
 
-Macro Android: sekali tekan tombol trigger, otomatis ganti ke pisau, ganti balik ke senjata, lalu tembak.
-Mesin input pakai Shizuku (tanpa root).
+Macro Android: begitu jari menyentuh tombol tembak asli di game, otomatis ganti ke pisau, ganti balik ke senjata,
+lalu lanjut tembak. Mesin input dan pembaca sentuhan pakai Shizuku (tanpa root).
 
 ## Build
 1. Upload semua isi folder ini ke repo GitHub (branch `main`).
@@ -9,15 +9,15 @@ Mesin input pakai Shizuku (tanpa root).
 3. Download artifact `QuickSwapMacro-debug`, extract, install `app-debug.apk`.
 
 ## Pakai
-1. Install dan start **Shizuku** (wireless debugging atau ADB).
+1. Install dan start **Shizuku** (wireless debugging). Di Xiaomi/Redmi aktifkan juga
+   **USB debugging (Security settings)**.
 2. Buka app ini: tekan **Izin Shizuku** dan **Izin tampil di atas app lain**.
-3. Atur jeda dan mode, tekan **Simpan & Mulai**.
-4. Buka game (landscape), tekan **ATUR** di panel kecil, lalu tap berurutan:
-   pisau, senjata, tombol tembak asli, tempat tombol trigger.
-5. Tekan tombol merah **SWAP** untuk menjalankan macro.
+3. Atur jeda dan mode, tekan **Simpan & Mulai**. Panel kecil muncul di layar.
+4. Buka game (landscape), tekan **ATUR** di panel, lalu tap berurutan:
+   slot pisau, slot senjata, tengah tombol tembak, tepi tombol tembak (untuk ukuran area deteksi).
+5. Tekan tombol tembak asli di game seperti biasa, macro jalan otomatis.
 
 ## Catatan
-- Tombol trigger jangan ditaruh persis di atas slot pisau, slot senjata, atau tombol tembak.
-  Tap macro akan kena tombol trigger sendiri, bukan game.
-- Mode tembak: tap sekali, tahan selama trigger ditekan, atau auto-fire.
+- Kalau muncul "Sentuhan tidak terbaca", kirim pesan setelah titik dua itu.
 - Kalau layar diputar atau resolusi berubah, tekan ATUR lagi.
+- Tombol MACRO: ON/OFF di panel untuk mematikan macro sementara.
